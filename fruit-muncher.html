@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fruit muncher</title>
+<style>
+:root{--bg:#f3f0ff;--ink:#24184a;--mango:#ffb000;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#1d1638;--ink:#f3f0ff;color-scheme:dark}}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 system-ui,sans-serif;text-align:center;padding:16px}
+h1{font:800 2.2rem/1.1 "Trebuchet MS",system-ui,sans-serif;margin:8px 0}
+canvas{width:100%;max-width:720px;border-radius:24px;background:#000;border:6px solid var(--mango)}
+button{font:700 1.2rem system-ui,sans-serif;background:var(--mango);color:#24184a;border:0;border-radius:99px;padding:12px 32px;cursor:pointer}
+</style>
+</head>
+<body>
+<h1>Fruit muncher</h1>
+<p id="msg" role="status">Open your mouth to eat the fruit. Avoid the chillies.</p>
+<p><button id="start">Start camera</button></p>
+<canvas id="c" width="640" height="480"></canvas>
+<video id="v" playsinline muted hidden></video>
+
+<script type="module">
+const CDN = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+const $ = id => document.getElementById(id);
+const v = $("v"), c = $("c"), g = c.getContext("2d");
+let tracker, items = [], score, endAt, nextDrop, running = false;
+
+$("start").onclick = async () => {
+  $("start").disabled = true;
+  $("msg").textContent = "Loading, please wait…";
+  let step = "camera";
+  try {
+    if (!tracker) {
+      if (!v.srcObject) v.srcObject = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480, facingMode: "user" } });
+      step = "face tracker download";
+      const { FaceLandmarker, FilesetResolver } = await import(CDN + "/vision_bundle.mjs");
+      tracker = await FaceLandmarker.createFromOptions(
+        await FilesetResolver.forVisionTasks(CDN + "/wasm"),
+        { baseOptions: { modelAssetPath: "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task" },
+          runningMode: "VIDEO" });
+      step = "video";
+      await v.play();
+      c.width = v.videoWidth; c.height = v.videoHeight;
+    }
+    items = []; score = 0; nextDrop = 0; endAt = performance.now() + 45000; running = true;
+    $("msg").textContent = "Go!";
+    requestAnimationFrame(loop);
+  } catch (e) {
+    tracker = null;
+    console.error(e);
+    $("msg").textContent = `Problem at the ${step} step: ${e.name || "Error"}: ${e.message || e}`;
+    $("start").disabled = false;
+  }
+};
+
+function emoji(t, x, y, size) {
+  g.font = size + "px serif";
+  g.textAlign = "center"; g.textBaseline = "middle";
+  g.fillText(t, x, y);
+}
+
+function loop(now) {
+  const W = c.width, H = c.height;
+  g.save(); g.translate(W, 0); g.scale(-1, 1); g.drawImage(v, 0, 0, W, H); g.restore();
+
+  const face = tracker.detectForVideo(v, now).faceLandmarks[0];
+  let mouth, open = false;
+  if (face) {
+    const p = i => ({ x: (1 - face[i].x) * W, y: face[i].y * H });
+    const top = p(13), bottom = p(14), faceW = Math.hypot(p(33).x - p(263).x, p(33).y - p(263).y);
+    mouth = { x: (top.x + bottom.x) / 2, y: (top.y + bottom.y) / 2, r: faceW * 0.45 };
+    open = Math.hypot(top.x - bottom.x, top.y - bottom.y) > faceW * 0.18;
+    const nose = p(1);
+    g.fillStyle = "#e5263a";
+    g.beginPath(); g.arc(nose.x, nose.y, faceW * 0.17, 0, 7); g.fill();
+  }
+
+  if (now > nextDrop) {
+    const bad = Math.random() < 0.25;
+    items.push({ x: 60 + Math.random() * (W - 120), y: -30, bad,
+      t: bad ? "🌶️" : ["🥭", "🍓", "🍌", "🍎"][Math.random() * 4 | 0] });
+    nextDrop = now + 800;
+  }
+  items = items.filter(f => {
+    f.y += H / 180;
+    if (open && Math.hypot(f.x - mouth.x, f.y - mouth.y) < mouth.r) {
+      score += f.bad ? -2 : 1;
+      return false;
+    }
+    emoji(f.t, f.x, f.y, 48);
+    return f.y < H + 30;
+  });
+
+  g.fillStyle = "#24184acc"; g.fillRect(0, 0, W, 44);
+  g.fillStyle = "#fff";
+  emoji(face ? `Score ${score}    Time ${Math.max(0, Math.ceil((endAt - now) / 1000))}` : "Show your face to the camera", W / 2, 23, 22);
+
+  if (now < endAt && running) requestAnimationFrame(loop);
+  else {
+    running = false;
+    $("msg").textContent = `Time’s up! You scored ${score}.`;
+    $("start").textContent = "Play again";
+    $("start").disabled = false;
+  }
+}
+</script>
+</body>
+</html>
